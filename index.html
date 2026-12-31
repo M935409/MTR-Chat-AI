@@ -1,0 +1,1048 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>MTR Chat</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Font Awesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <!-- Google Fonts: Cairo for clean Arabic UI -->
+    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <!-- Supabase JS Client -->
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <!-- Tone.js for subtle notification sounds -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: { cairo: ['Cairo', 'sans-serif'] },
+                    colors: {
+                        wa: {
+                            teal: '#008069',
+                            tealDark: '#005c4b',
+                            green: '#25D366',
+                            lightBg: '#efeae2',
+                            darkBg: '#0b141a',
+                            darkPanel: '#111b21',
+                            darkHeader: '#202c33',
+                            bubbleOutLight: '#d9fdd3',
+                            bubbleOutDark: '#005c4b',
+                            bubbleInDark: '#202c33'
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+        body { font-family: 'Cairo', sans-serif; overscroll-behavior-y: none; height: 100dvh; }
+        
+        /* WhatsApp-like subtle background pattern */
+        .chat-bg {
+            background-color: #efeae2;
+            background-image: radial-gradient(rgba(0, 0, 0, 0.04) 1px, transparent 1px);
+            background-size: 20px 20px;
+        }
+        .dark .chat-bg {
+            background-color: #0b141a;
+            background-image: radial-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+        }
+
+        /* Custom Scrollbar */
+        ::-webkit-scrollbar { width: 4px; height: 4px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: rgba(156, 163, 175, 0.4); border-radius: 10px; }
+
+        /* Smooth Screen Transitions */
+        .screen { transition: opacity 0.25s ease, transform 0.25s ease; }
+        .hidden-screen { display: none !important; opacity: 0; }
+        
+        /* Typing Indicator Animation */
+        .typing-dot {
+            animation: typingBounce 1.4s infinite ease-in-out both;
+        }
+        .typing-dot:nth-child(1) { animation-delay: -0.32s; }
+        .typing-dot:nth-child(2) { animation-delay: -0.16s; }
+        @keyframes typingBounce {
+            0%, 80%, 100% { transform: scale(0); }
+            40% { transform: scale(1); }
+        }
+        /* Safe area padding for APK / Mobile notches */
+        .safe-bottom { padding-bottom: max(env(safe-area-inset-bottom, 0px), 10px); }
+    </style>
+</head>
+<body class="bg-gray-100 dark:bg-wa-darkBg text-gray-900 dark:text-gray-100 h-[100dvh] w-screen overflow-hidden flex flex-col">
+
+    <!-- ==================== CONFIG ==================== -->
+    <script>
+        const CONFIG = {
+            GEMINI_API_KEY: "AQ.Ab8RN6JFu6CF9bio33NbfjNlvsaIdr86-bU_SNStIFmEQFL7gg",
+            GEMINI_MODEL: "gemini-3-flash-preview",
+            SUPABASE_URL: "https://qyezbijjajmnzmbkwsyn.supabase.co",
+            SUPABASE_ANON_KEY: "sb_publishable_ERjDD0DS8okw_ZWTMvBb9g_ztBCxUpP"
+        };
+    </script>
+
+    <!-- ==================== TOAST NOTIFICATION ==================== -->
+    <div id="toast" class="fixed top-4 left-1/2 -translate-x-1/2 z-[100] px-5 py-2.5 rounded-full bg-gray-900/90 dark:bg-white/95 text-white dark:text-gray-900 text-sm font-semibold shadow-xl flex items-center gap-2 transition-all duration-300 opacity-0 pointer-events-none translate-y-[-20px]">
+        <i id="toast-icon" class="fas fa-info-circle text-wa-green"></i>
+        <span id="toast-msg">رسالة تنبيه</span>
+    </div>
+
+    <!-- ==================== CUSTOM MODAL (No alert/confirm) ==================== -->
+    <div id="custom-modal" class="fixed inset-0 z-[90] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 hidden">
+        <div class="bg-white dark:bg-wa-darkHeader rounded-2xl max-w-sm w-full p-6 shadow-2xl transform transition-all">
+            <div id="modal-icon-wrap" class="w-14 h-14 mx-auto mb-4 rounded-full bg-wa-teal/10 flex items-center justify-center text-wa-teal text-2xl">
+                <i id="modal-icon" class="fas fa-envelope-open-text"></i>
+            </div>
+            <h3 id="modal-title" class="text-lg font-bold text-center mb-2">عنوان</h3>
+            <p id="modal-text" class="text-sm text-gray-600 dark:text-gray-300 text-center leading-relaxed mb-6">محتوى الرسالة</p>
+            <button onclick="closeModal()" class="w-full py-3 rounded-xl bg-wa-teal hover:bg-wa-tealDark text-white font-bold transition shadow-md">حسناً</button>
+        </div>
+    </div>
+
+    <!-- ==================== SPLASH SCREEN ==================== -->
+    <div id="splash-screen" class="fixed inset-0 z-[80] bg-wa-teal dark:bg-wa-darkPanel flex flex-col items-center justify-center text-white">
+        <div class="w-24 h-24 rounded-3xl bg-white/15 backdrop-blur-md flex items-center justify-center shadow-2xl mb-5 animate-pulse">
+            <i class="fas fa-comments text-5xl text-wa-green"></i>
+        </div>
+        <h1 class="text-3xl font-extrabold tracking-wide">MTR Chat</h1>
+        <p class="text-sm text-white/75 mt-2">تواصل ذكي وفوري</p>
+        <div class="mt-8 w-8 h-8 border-4 border-white/20 border-t-wa-green rounded-full animate-spin"></div>
+    </div>
+
+        <!-- ==================== AUTH SCREEN (LOGIN / REGISTER) ==================== -->
+    <div id="auth-screen" class="screen hidden-screen fixed inset-0 z-[70] bg-white dark:bg-wa-darkBg flex flex-col overflow-y-auto safe-bottom" style="min-height: 100dvh;">
+        <!-- Header Banner (Compact) -->
+        <div class="bg-wa-teal dark:bg-wa-darkHeader pt-6 pb-7 px-5 rounded-b-[1.75rem] shadow-md text-white text-center relative overflow-hidden shrink-0">
+            <div class="absolute -top-8 -right-8 w-24 h-24 bg-white/10 rounded-full"></div>
+            <div class="absolute -bottom-6 -left-6 w-20 h-20 bg-wa-green/20 rounded-full"></div>
+            <div class="w-12 h-12 mx-auto rounded-2xl bg-white/20 flex items-center justify-center mb-2 shadow-inner">
+                <i class="fas fa-comments text-2xl text-wa-green"></i>
+            </div>
+            <h1 class="text-xl font-extrabold leading-tight">MTR Chat</h1>
+            <p class="text-[11px] text-white/80 mt-0.5">سجل دخولك أو أنشئ حساباً جديداً للبدء</p>
+        </div>
+
+        <!-- Tabs -->
+        <div class="max-w-md w-full mx-auto px-4 -mt-4 shrink-0">
+            <div class="bg-white dark:bg-wa-darkPanel rounded-2xl p-1 shadow-md flex gap-1 border border-gray-100 dark:border-gray-800">
+                <button id="tab-login-btn" onclick="switchAuthTab('login')" class="flex-1 py-2 rounded-xl font-bold text-xs sm:text-sm transition bg-wa-teal text-white shadow">تسجيل الدخول</button>
+                <button id="tab-register-btn" onclick="switchAuthTab('register')" class="flex-1 py-2 rounded-xl font-bold text-xs sm:text-sm transition text-gray-500 dark:text-gray-400">حساب جديد</button>
+            </div>
+        </div>
+
+        <!-- Forms Container -->
+        <div class="max-w-md w-full mx-auto px-4 py-4 flex-1">
+            <!-- Login Form -->
+            <form id="login-form" onsubmit="handleLogin(event)" class="space-y-3.5">
+                <div>
+                    <label class="block text-xs font-bold text-gray-600 dark:text-gray-300 mb-1">البريد الإلكتروني</label>
+                    <div class="relative">
+                        <i class="fas fa-envelope absolute right-4 top-1/2 -translate-y-1/2 text-gray-400"></i>
+                        <input type="email" id="login-email" required placeholder="example@email.com" class="w-full pr-11 pl-4 py-2.5 rounded-xl bg-gray-50 dark:bg-wa-darkHeader border border-gray-200 dark:border-gray-700 focus:border-wa-teal focus:ring-2 focus:ring-wa-teal/20 outline-none text-sm transition">
+                    </div>
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-gray-600 dark:text-gray-300 mb-1">كلمة المرور</label>
+                    <div class="relative">
+                        <i class="fas fa-lock absolute right-4 top-1/2 -translate-y-1/2 text-gray-400"></i>
+                        <input type="password" id="login-password" required placeholder="••••••••" class="w-full pr-11 pl-4 py-2.5 rounded-xl bg-gray-50 dark:bg-wa-darkHeader border border-gray-200 dark:border-gray-700 focus:border-wa-teal focus:ring-2 focus:ring-wa-teal/20 outline-none text-sm transition">
+                    </div>
+                </div>
+                <button type="submit" id="login-submit-btn" class="w-full py-3 rounded-xl bg-wa-teal hover:bg-wa-tealDark text-white font-bold shadow-lg shadow-wa-teal/30 transition flex items-center justify-center gap-2 mt-1">
+                    <span>دخول</span>
+                    <i class="fas fa-arrow-left text-xs"></i>
+                </button>
+            </form>
+
+            <!-- Register Form -->
+            <form id="register-form" onsubmit="handleRegister(event)" class="space-y-3 hidden">
+                <div>
+                    <label class="block text-xs font-bold text-gray-600 dark:text-gray-300 mb-1">الاسم الكامل</label>
+                    <div class="relative">
+                        <i class="fas fa-user absolute right-4 top-1/2 -translate-y-1/2 text-gray-400"></i>
+                        <input type="text" id="reg-name" required placeholder="مثال: مهاب طارق" class="w-full pr-11 pl-4 py-2.5 rounded-xl bg-gray-50 dark:bg-wa-darkHeader border border-gray-200 dark:border-gray-700 focus:border-wa-teal outline-none text-sm">
+                    </div>
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-gray-600 dark:text-gray-300 mb-1">البريد الإلكتروني</label>
+                    <div class="relative">
+                        <i class="fas fa-envelope absolute right-4 top-1/2 -translate-y-1/2 text-gray-400"></i>
+                        <input type="email" id="reg-email" required placeholder="example@email.com" class="w-full pr-11 pl-4 py-2.5 rounded-xl bg-gray-50 dark:bg-wa-darkHeader border border-gray-200 dark:border-gray-700 focus:border-wa-teal outline-none text-sm">
+                    </div>
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-gray-600 dark:text-gray-300 mb-1">رقم الهاتف</label>
+                    <div class="relative">
+                        <i class="fas fa-phone absolute right-4 top-1/2 -translate-y-1/2 text-gray-400"></i>
+                        <input type="tel" id="reg-phone" required placeholder="09xxxxxxxx" class="w-full pr-11 pl-4 py-2.5 rounded-xl bg-gray-50 dark:bg-wa-darkHeader border border-gray-200 dark:border-gray-700 focus:border-wa-teal outline-none text-sm">
+                    </div>
+                </div>
+                <div class="grid grid-cols-2 gap-2.5">
+                    <div>
+                        <label class="block text-xs font-bold text-gray-600 dark:text-gray-300 mb-1">كلمة المرور</label>
+                        <input type="password" id="reg-password" required minlength="6" placeholder="••••••••" class="w-full px-3.5 py-2.5 rounded-xl bg-gray-50 dark:bg-wa-darkHeader border border-gray-200 dark:border-gray-700 focus:border-wa-teal outline-none text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-gray-600 dark:text-gray-300 mb-1">تأكيد الكلمة</label>
+                        <input type="password" id="reg-confirm" required minlength="6" placeholder="••••••••" class="w-full px-3.5 py-2.5 rounded-xl bg-gray-50 dark:bg-wa-darkHeader border border-gray-200 dark:border-gray-700 focus:border-wa-teal outline-none text-sm">
+                    </div>
+                </div>
+                <button type="submit" id="reg-submit-btn" class="w-full py-3 rounded-xl bg-wa-green hover:bg-green-600 text-white font-bold shadow-lg transition flex items-center justify-center gap-2 mt-1">
+                    <span>إنشاء الحساب</span>
+                    <i class="fas fa-user-plus text-sm"></i>
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <!-- ==================== MAIN APP SHELL ==================== -->
+    <div id="app-screen" class="screen hidden-screen fixed inset-0 flex flex-col w-full max-w-2xl mx-auto bg-white dark:bg-wa-darkPanel shadow-2xl overflow-hidden" style="height: 100dvh;">
+        
+        <!-- Top App Bar -->
+        <header id="main-header" class="bg-wa-teal dark:bg-wa-darkHeader text-white px-4 py-3 flex items-center justify-between shadow-md z-20 shrink-0">
+            <div class="flex items-center gap-3">
+                <div class="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center">
+                    <i class="fas fa-comments text-wa-green text-lg"></i>
+                </div>
+                <div>
+                    <h1 id="header-title" class="text-lg font-extrabold leading-tight">MTR Chat</h1>
+                    <p id="header-subtitle" class="text-[11px] text-white/75">جاري الاتصال...</p>
+                </div>
+            </div>
+            <div class="flex items-center gap-1">
+                <button onclick="copyMyId()" class="px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-bold flex items-center gap-1.5 transition" title="نسخ الـ ID">
+                    <span id="header-my-id">-----</span>
+                    <i class="far fa-copy"></i>
+                </button>
+                <button onclick="toggleTheme()" class="w-9 h-9 rounded-full hover:bg-white/15 flex items-center justify-center transition">
+                    <i id="theme-icon" class="fas fa-moon text-sm"></i>
+                </button>
+            </div>
+        </header>
+
+        <!-- Dynamic Tab Views -->
+        <main class="flex-1 min-h-0 overflow-y-auto relative">
+
+            <!-- ===== TAB 1: CHATS LIST ===== -->
+            <section id="view-chats" class="pb-6">
+                <!-- Pinned MTR AI Card -->
+                <div onclick="openAiChat()" class="flex items-center gap-3.5 px-4 py-3.5 bg-gradient-to-l from-emerald-50 to-white dark:from-emerald-950/40 dark:to-wa-darkPanel border-b border-gray-100 dark:border-gray-800 cursor-pointer hover:bg-emerald-50/70 transition">
+                    <div class="relative shrink-0">
+                        <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-700 flex items-center justify-center text-white shadow-lg">
+                            <i class="fas fa-robot text-xl"></i>
+                        </div>
+                        <span class="absolute -bottom-0.5 -left-0.5 w-3.5 h-3.5 bg-wa-green border-2 border-white dark:border-wa-darkPanel rounded-full"></span>
+                    </div>
+                    <div class="flex-1 min-w-0">
+                        <div class="flex items-center justify-between">
+                            <h3 class="font-extrabold text-sm text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
+                                MTR AI
+                                <i class="fas fa-circle-check text-[11px] text-blue-500"></i>
+                            </h3>
+                            <span class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 font-bold">مثبت</span>
+                        </div>
+                        <p class="text-xs text-gray-500 dark:text-gray-400 truncate mt-0.5">مساعدك الذكي السريع.. اسألني أي شيء!</p>
+                    </div>
+                </div>
+
+                <!-- Friends Conversations List -->
+                <div id="chats-list" class="divide-y divide-gray-100 dark:divide-gray-800/80">
+                    <!-- Populated dynamically -->
+                </div>
+
+                <!-- Empty State -->
+                <div id="chats-empty" class="py-16 px-6 text-center hidden">
+                    <div class="w-16 h-16 mx-auto rounded-full bg-gray-100 dark:bg-wa-darkHeader flex items-center justify-center text-gray-400 text-2xl mb-3">
+                        <i class="far fa-comment-dots"></i>
+                    </div>
+                    <p class="text-sm font-bold text-gray-600 dark:text-gray-300">لا توجد محادثات بعد</p>
+                    <p class="text-xs text-gray-400 mt-1 mb-4">ابحث عن أصدقائك عبر رقم الـ ID وابدأ الدردشة الفورية</p>
+                    <button onclick="switchTab('friends')" class="px-5 py-2.5 rounded-xl bg-wa-teal text-white text-xs font-bold shadow">إضافة صديق</button>
+                </div>
+            </section>
+
+            <!-- ===== TAB 2: FRIENDS & SEARCH BY ID ===== -->
+            <section id="view-friends" class="hidden p-4 space-y-5 pb-6">
+                <!-- My ID Card -->
+                <div class="bg-gradient-to-l from-wa-teal to-teal-700 rounded-2xl p-5 text-white shadow-lg flex items-center justify-between">
+                    <div>
+                        <p class="text-xs text-white/80 font-semibold">معرّفك الخاص (ID)</p>
+                        <h2 id="friends-my-id" class="text-3xl font-extrabold tracking-[0.2em] mt-1">-----</h2>
+                        <p class="text-[11px] text-white/75 mt-1">شارك هذا الرقم ليتمكن أصدقاؤك من إضافتك</p>
+                    </div>
+                    <button onclick="copyMyId()" class="w-12 h-12 rounded-2xl bg-white/20 hover:bg-white/30 flex items-center justify-center transition shadow">
+                        <i class="far fa-copy text-xl"></i>
+                    </button>
+                </div>
+
+                <!-- Search Friend by 5-digit ID -->
+                <div class="bg-white dark:bg-wa-darkHeader rounded-2xl p-4 shadow-sm border border-gray-100 dark:border-gray-800">
+                    <h3 class="text-sm font-bold mb-3 flex items-center gap-2">
+                        <i class="fas fa-user-plus text-wa-teal"></i>
+                        إضافة صديق عبر الـ ID
+                    </h3>
+                    <div class="flex gap-2">
+                        <input type="text" id="search-id-input" maxlength="5" inputmode="numeric" placeholder="أدخل ID مكون من 5 أرقام" class="flex-1 px-4 py-2.5 rounded-xl bg-gray-50 dark:bg-wa-darkPanel border border-gray-200 dark:border-gray-700 outline-none focus:border-wa-teal text-sm font-bold tracking-widest text-center">
+                        <button onclick="searchFriendById()" class="px-5 py-2.5 rounded-xl bg-wa-teal text-white font-bold text-sm hover:bg-wa-tealDark transition flex items-center gap-1.5">
+                            <i class="fas fa-search"></i>
+                            <span>بحث</span>
+                        </button>
+                    </div>
+                    <!-- Search Result -->
+                    <div id="search-result" class="mt-3 hidden"></div>
+                </div>
+
+                <!-- Pending Friend Requests -->
+                <div>
+                    <h3 class="text-xs font-bold text-gray-500 dark:text-gray-400 mb-2 px-1 flex items-center justify-between">
+                        <span>طلبات الصداقة الواردة</span>
+                        <span id="requests-badge" class="px-2 py-0.5 rounded-full bg-red-500 text-white text-[10px] hidden">0</span>
+                    </h3>
+                    <div id="requests-list" class="space-y-2">
+                        <p class="text-xs text-gray-400 text-center py-4 bg-gray-50 dark:bg-wa-darkHeader/50 rounded-xl">لا توجد طلبات صداقة حالياً</p>
+                    </div>
+                </div>
+
+                <!-- Accepted Friends List -->
+                <div>
+                    <h3 class="text-xs font-bold text-gray-500 dark:text-gray-400 mb-2 px-1">أصدقائي</h3>
+                    <div id="friends-list" class="space-y-2"></div>
+                </div>
+            </section>
+
+            <!-- ===== TAB 3: SETTINGS & ABOUT ===== -->
+            <section id="view-settings" class="hidden p-4 space-y-4 pb-6">
+                <!-- Profile Card -->
+                <div class="bg-white dark:bg-wa-darkHeader rounded-2xl p-4 shadow-sm border border-gray-100 dark:border-gray-800 flex items-center gap-4">
+                    <div class="w-16 h-16 rounded-full bg-wa-teal/15 text-wa-teal flex items-center justify-center text-2xl font-extrabold" id="settings-avatar">م</div>
+                    <div class="flex-1 min-w-0">
+                        <h3 id="settings-name" class="font-extrabold text-base truncate">المستخدم</h3>
+                        <p id="settings-email" class="text-xs text-gray-500 dark:text-gray-400 truncate">email@example.com</p>
+                        <div class="flex items-center gap-2 mt-1.5">
+                            <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-wa-teal/10 text-wa-teal font-bold">ID: <span id="settings-id">-----</span></span>
+                            <button onclick="copyMyId()" class="text-[11px] text-wa-teal hover:underline font-bold">نسخ</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Preferences -->
+                <div class="bg-white dark:bg-wa-darkHeader rounded-2xl overflow-hidden shadow-sm border border-gray-100 dark:border-gray-800 divide-y divide-gray-100 dark:divide-gray-700/60">
+                    <button onclick="toggleTheme()" class="w-full px-4 py-3.5 flex items-center justify-between hover:bg-gray-50 dark:hover:bg-white/5 transition">
+                        <div class="flex items-center gap-3">
+                            <div class="w-9 h-9 rounded-xl bg-indigo-100 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-400 flex items-center justify-center"><i class="fas fa-moon"></i></div>
+                            <span class="text-sm font-bold">الوضع الداكن / الفاتح</span>
+                        </div>
+                        <span id="theme-status-label" class="text-xs text-gray-400 font-semibold">فاتح</span>
+                    </button>
+                    <button onclick="toggleSound()" class="w-full px-4 py-3.5 flex items-center justify-between hover:bg-gray-50 dark:hover:bg-white/5 transition">
+                        <div class="flex items-center gap-3">
+                            <div class="w-9 h-9 rounded-xl bg-emerald-100 dark:bg-emerald-900/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center"><i class="fas fa-bell"></i></div>
+                            <span class="text-sm font-bold">أصوات الإشعارات</span>
+                        </div>
+                        <span id="sound-status-label" class="text-xs text-wa-green font-bold">مفعّل</span>
+                    </button>
+                </div>
+
+                <!-- About App Card (As requested) -->
+                <div class="bg-gradient-to-br from-wa-teal/10 to-emerald-500/10 dark:from-wa-darkHeader dark:to-emerald-950/30 rounded-2xl p-5 border border-wa-teal/20 text-center">
+                    <div class="w-12 h-12 mx-auto rounded-2xl bg-wa-teal text-white flex items-center justify-center text-xl shadow-md mb-2">
+                        <i class="fas fa-info-circle"></i>
+                    </div>
+                    <h4 class="font-extrabold text-base text-wa-teal dark:text-wa-green">حول تطبيق MTR Chat</h4>
+                    <p class="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5 mb-3">الإصدار 1.0.0</p>
+                    <div class="bg-white/80 dark:bg-wa-darkPanel/80 rounded-xl p-3.5 space-y-1.5 shadow-inner">
+                        <p class="text-sm font-extrabold text-gray-800 dark:text-gray-100">تم التصميم بواسطه مهاب طارق رجب عبدالله</p>
+                        <p class="text-xs font-bold text-wa-teal dark:text-emerald-400">اشراف دكتوره ميسون ضو البيت</p>
+                    </div>
+                </div>
+
+                <!-- Logout Button -->
+                <button onclick="handleLogout()" class="w-full py-3.5 rounded-2xl bg-red-500/10 hover:bg-red-500/20 text-red-600 dark:text-red-400 font-bold text-sm flex items-center justify-center gap-2 transition">
+                    <i class="fas fa-sign-out-alt"></i>
+                    <span>تسجيل الخروج</span>
+                </button>
+            </section>
+        </main>
+
+        <!-- Bottom Navigation Bar (APK Style - Elevated & Safe) -->
+        <nav class="bg-white dark:bg-wa-darkHeader border-t border-gray-200 dark:border-gray-800 px-2 pt-2 pb-3 safe-bottom flex items-center justify-around z-30 shrink-0 shadow-[0_-4px_14px_rgba(0,0,0,0.08)]">
+            <button onclick="switchTab('chats')" id="nav-chats" class="flex-1 flex flex-col items-center gap-1 py-1 text-wa-teal dark:text-wa-green font-bold transition">
+                <div class="px-4 py-1 rounded-full bg-wa-teal/15 dark:bg-wa-green/15 nav-pill"><i class="fas fa-comment-dots text-lg"></i></div>
+                <span class="text-[11px]">الدردشات</span>
+            </button>
+            <button onclick="openAiChat()" id="nav-ai" class="flex-1 flex flex-col items-center gap-1 py-1 text-gray-600 dark:text-gray-300 font-semibold transition">
+                <div class="px-4 py-1 rounded-full nav-pill"><i class="fas fa-robot text-lg text-emerald-500"></i></div>
+                <span class="text-[11px]">MTR AI</span>
+            </button>
+            <button onclick="switchTab('friends')" id="nav-friends" class="flex-1 flex flex-col items-center gap-1 py-1 text-gray-600 dark:text-gray-300 font-semibold transition relative">
+                <div class="px-4 py-1 rounded-full nav-pill relative">
+                    <i class="fas fa-user-group text-lg"></i>
+                    <span id="nav-req-dot" class="w-2.5 h-2.5 bg-red-500 rounded-full absolute top-0.5 right-2 hidden"></span>
+                </div>
+                <span class="text-[11px]">الأصدقاء</span>
+            </button>
+            <button onclick="switchTab('settings')" id="nav-settings" class="flex-1 flex flex-col items-center gap-1 py-1 text-gray-600 dark:text-gray-300 font-semibold transition">
+                <div class="px-4 py-1 rounded-full nav-pill"><i class="fas fa-gear text-lg"></i></div>
+                <span class="text-[11px]">الإعدادات</span>
+            </button>
+        </nav>
+    </div>
+
+    <!-- ==================== ACTIVE CHAT VIEW (FRIEND OR MTR AI) ==================== -->
+    <div id="chat-room-screen" class="screen hidden-screen fixed inset-0 z-50 w-full max-w-2xl mx-auto flex flex-col chat-bg shadow-2xl" style="height: 100dvh;">
+        <!-- Chat Header -->
+        <header class="bg-wa-teal dark:bg-wa-darkHeader text-white px-2.5 py-2.5 flex items-center gap-2.5 shadow-md z-10 shrink-0">
+            <button onclick="closeChatRoom()" class="w-9 h-9 rounded-full hover:bg-white/15 flex items-center justify-center transition">
+                <i class="fas fa-arrow-right text-lg"></i>
+            </button>
+            <div id="chat-room-avatar" class="w-10 h-10 rounded-full bg-white/20 flex items-center justify-center font-extrabold text-sm shrink-0">
+                <i class="fas fa-user"></i>
+            </div>
+            <div class="flex-1 min-w-0">
+                <h2 id="chat-room-name" class="font-bold text-sm truncate">اسم المحادثة</h2>
+                <p id="chat-room-status" class="text-[11px] text-white/80 truncate">متصل الآن</p>
+            </div>
+            <button id="clear-ai-btn" onclick="clearAiHistory()" class="hidden w-9 h-9 rounded-full hover:bg-white/15 flex items-center justify-center" title="مسح المحادثة">
+                <i class="fas fa-trash-alt text-sm"></i>
+            </button>
+        </header>
+
+        <!-- Messages Area -->
+        <div id="messages-container" class="flex-1 min-h-0 overflow-y-auto px-3 py-4 space-y-2">
+            <!-- Messages appended here -->
+        </div>
+
+        <!-- Typing Indicator -->
+        <div id="typing-indicator" class="hidden px-4 pb-2 shrink-0">
+            <div class="inline-flex items-center gap-1.5 bg-white dark:bg-wa-bubbleInDark px-3.5 py-2.5 rounded-2xl rounded-tr-sm shadow-sm">
+                <span class="w-2 h-2 bg-gray-400 rounded-full typing-dot"></span>
+                <span class="w-2 h-2 bg-gray-400 rounded-full typing-dot"></span>
+                <span class="w-2 h-2 bg-gray-400 rounded-full typing-dot"></span>
+            </div>
+        </div>
+
+        <!-- Message Input Bar -->
+        <form onsubmit="handleSendMessage(event)" class="bg-[#f0f2f5] dark:bg-wa-darkHeader px-2.5 py-2 pb-3 flex items-center gap-2 safe-bottom shrink-0">
+            <input type="text" id="message-input" autocomplete="off" placeholder="اكتب رسالة..." class="flex-1 px-4 py-2.5 rounded-full bg-white dark:bg-wa-darkPanel text-sm outline-none shadow-sm border border-transparent focus:border-wa-teal/40">
+            <button type="submit" class="w-11 h-11 rounded-full bg-wa-teal hover:bg-wa-tealDark text-white flex items-center justify-center shadow-md transition shrink-0">
+                <i class="fas fa-paper-plane text-sm -scale-x-100"></i>
+            </button>
+        </form>
+    </div>
+</body>
+</html>
+
+
+    <!-- ==================== APPLICATION LOGIC ==================== -->
+    <script>
+        // Initialize Supabase Client
+        const supabaseClient = window.supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY);
+
+        // App State
+        let currentUser = null;
+        let currentProfile = null;
+        let activeChat = null; // { type: 'ai' | 'friend', friend: profileObj }
+        let messageSubscription = null;
+        let presenceInterval = null;
+        let soundEnabled = localStorage.getItem('mtr_sound') !== 'off';
+        let aiHistory = JSON.parse(localStorage.getItem('mtr_ai_history') || '[]');
+
+        // ==================== UTILITIES ====================
+        function showToast(msg, icon = 'fa-info-circle') {
+            const toast = document.getElementById('toast');
+            document.getElementById('toast-msg').textContent = msg;
+            document.getElementById('toast-icon').className = `fas ${icon} text-wa-green`;
+            toast.classList.remove('opacity-0', 'pointer-events-none', 'translate-y-[-20px]');
+            toast.classList.add('opacity-100', 'translate-y-0');
+            setTimeout(() => {
+                toast.classList.add('opacity-0', 'pointer-events-none', 'translate-y-[-20px]');
+                toast.classList.remove('opacity-100', 'translate-y-0');
+            }, 3000);
+        }
+
+        function showModal(title, text, icon = 'fa-envelope-open-text') {
+            document.getElementById('modal-title').textContent = title;
+            document.getElementById('modal-text').textContent = text;
+            document.getElementById('modal-icon').className = `fas ${icon}`;
+            document.getElementById('custom-modal').classList.remove('hidden');
+        }
+        function closeModal() {
+            document.getElementById('custom-modal').classList.add('hidden');
+        }
+
+        function playMsgSound() {
+            if (!soundEnabled) return;
+            try {
+                const synth = new Tone.Synth().toDestination();
+                synth.triggerAttackRelease("C5", "0.08");
+            } catch (e) {}
+        }
+
+        function copyText(text) {
+            const el = document.createElement('textarea');
+            el.value = text;
+            document.body.appendChild(el);
+            el.select();
+            document.execCommand('copy');
+            document.body.removeChild(el);
+        }
+
+        function copyMyId() {
+            if (!currentProfile?.short_id) return;
+            copyText(currentProfile.short_id);
+            showToast(`تم نسخ الـ ID: ${currentProfile.short_id}`, 'fa-check-circle');
+        }
+
+        function generate5DigitId() {
+            return Math.floor(10000 + Math.random() * 90000).toString();
+        }
+
+        function formatLastSeen(isoString, isOnline) {
+            if (isOnline) return 'متصل الآن';
+            if (!isoString) return 'غير متصل';
+            const date = new Date(isoString);
+            const diffSec = Math.floor((Date.now() - date.getTime()) / 1000);
+            if (diffSec < 60) return 'متصل الآن';
+            if (diffSec < 3600) return `آخر ظهور قبل ${Math.floor(diffSec / 60)} دقيقة`;
+            if (diffSec < 86400) return `آخر ظهور قبل ${Math.floor(diffSec / 3600)} ساعة`;
+            return `آخر ظهور ${date.toLocaleDateString('ar-SD')}`;
+        }
+
+        function formatTime(isoString) {
+            return new Date(isoString).toLocaleTimeString('ar-SD', { hour: '2-digit', minute: '2-digit' });
+        }
+
+        function escapeHtml(str) {
+            const div = document.createElement('div');
+            div.textContent = str;
+            return div.innerHTML;
+        }
+
+        // ==================== THEME & SOUND ====================
+        function applyTheme() {
+            const isDark = localStorage.getItem('mtr_theme') === 'dark';
+            document.documentElement.classList.toggle('dark', isDark);
+            document.getElementById('theme-icon').className = isDark ? 'fas fa-sun text-sm' : 'fas fa-moon text-sm';
+            document.getElementById('theme-status-label').textContent = isDark ? 'داكن' : 'فاتح';
+        }
+        function toggleTheme() {
+            const isDark = document.documentElement.classList.contains('dark');
+            localStorage.setItem('mtr_theme', isDark ? 'light' : 'dark');
+            applyTheme();
+        }
+        function toggleSound() {
+            soundEnabled = !soundEnabled;
+            localStorage.setItem('mtr_sound', soundEnabled ? 'on' : 'off');
+            document.getElementById('sound-status-label').textContent = soundEnabled ? 'مفعّل' : 'مكتوم';
+            showToast(soundEnabled ? 'تم تفعيل الصوت' : 'تم كتم الصوت');
+        }
+
+        // ==================== AUTHENTICATION ====================
+        function switchAuthTab(tab) {
+            const isLogin = tab === 'login';
+            document.getElementById('login-form').classList.toggle('hidden', !isLogin);
+            document.getElementById('register-form').classList.toggle('hidden', isLogin);
+            document.getElementById('tab-login-btn').className = isLogin
+                ? 'flex-1 py-2.5 rounded-xl font-bold text-sm transition bg-wa-teal text-white shadow'
+                : 'flex-1 py-2.5 rounded-xl font-bold text-sm transition text-gray-500 dark:text-gray-400';
+            document.getElementById('tab-register-btn').className = !isLogin
+                ? 'flex-1 py-2.5 rounded-xl font-bold text-sm transition bg-wa-teal text-white shadow'
+                : 'flex-1 py-2.5 rounded-xl font-bold text-sm transition text-gray-500 dark:text-gray-400';
+        }
+
+        async function handleRegister(e) {
+            e.preventDefault();
+            const full_name = document.getElementById('reg-name').value.trim();
+            const email = document.getElementById('reg-email').value.trim();
+            const phone = document.getElementById('reg-phone').value.trim();
+            const password = document.getElementById('reg-password').value;
+            const confirm = document.getElementById('reg-confirm').value;
+
+            if (password !== confirm) {
+                showToast('كلمتا المرور غير متطابقتين', 'fa-exclamation-triangle');
+                return;
+            }
+
+            const btn = document.getElementById('reg-submit-btn');
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> جاري الإنشاء...';
+
+            try {
+                const short_id = generate5DigitId();
+                const { data, error } = await supabaseClient.auth.signUp({
+                    email,
+                    password,
+                    options: {
+                        data: { full_name, phone, short_id }
+                    }
+                });
+                if (error) throw error;
+
+                // Ensure profile row exists if session is immediately available
+                if (data.session) {
+                    await ensureProfile(data.user, { full_name, phone, short_id });
+                    await initApp(data.user);
+                } else {
+                    showModal(
+                        'تأكيد البريد الإلكتروني',
+                        `تم إرسال رابط التفعيل إلى (${email}). يرجى فتح بريدك الإلكتروني وتأكيد الحساب، ثم عد وسجل دخولك فوراً.`,
+                        'fa-envelope-open-text'
+                    );
+                    switchAuthTab('login');
+                }
+            } catch (err) {
+                showModal('خطأ في التسجيل', err.message || 'حدث خطأ أثناء إنشاء الحساب', 'fa-exclamation-circle');
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = '<span>إنشاء الحساب</span><i class="fas fa-user-plus text-sm"></i>';
+            }
+        }
+
+        async function handleLogin(e) {
+            e.preventDefault();
+            const email = document.getElementById('login-email').value.trim();
+            const password = document.getElementById('login-password').value;
+            const btn = document.getElementById('login-submit-btn');
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> جاري الدخول...';
+
+            try {
+                const { data, error } = await supabaseClient.auth.signInWithPassword({ email, password });
+                if (error) throw error;
+                await initApp(data.user);
+            } catch (err) {
+                showModal('فشل تسجيل الدخول', 'تأكد من صحة البريد الإلكتروني وكلمة المرور، وأنك قمت بتأكيد الإيميل.', 'fa-lock');
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = '<span>دخول</span><i class="fas fa-arrow-left text-xs"></i>';
+            }
+        }
+
+        async function handleLogout() {
+            if (currentUser) {
+                await supabaseClient.from('profiles').update({ is_online: false, last_seen: new Date().toISOString() }).eq('id', currentUser.id);
+            }
+            if (presenceInterval) clearInterval(presenceInterval);
+            if (messageSubscription) supabaseClient.removeChannel(messageSubscription);
+            await supabaseClient.auth.signOut();
+            currentUser = null;
+            currentProfile = null;
+            showScreen('auth-screen');
+            showToast('تم تسجيل الخروج بنجاح');
+        }
+
+        // ==================== PROFILE & PRESENCE ====================
+        async function ensureProfile(user, fallbackMeta = {}) {
+            const { data } = await supabaseClient.from('profiles').select('*').eq('id', user.id).maybeSingle();
+            if (data) return data;
+
+            const meta = user.user_metadata || {};
+            const newProfile = {
+                id: user.id,
+                full_name: fallbackMeta.full_name || meta.full_name || user.email.split('@')[0],
+                email: user.email,
+                phone: fallbackMeta.phone || meta.phone || '',
+                short_id: fallbackMeta.short_id || meta.short_id || generate5DigitId(),
+                is_online: true,
+                last_seen: new Date().toISOString()
+            };
+            const { data: inserted, error } = await supabaseClient.from('profiles').insert(newProfile).select().single();
+            if (error) throw error;
+            return inserted;
+        }
+
+        function startPresence() {
+            const updateOnline = () => {
+                if (!currentUser) return;
+                supabaseClient.from('profiles')
+                    .update({ is_online: true, last_seen: new Date().toISOString() })
+                    .eq('id', currentUser.id).then();
+            };
+            updateOnline();
+            presenceInterval = setInterval(updateOnline, 25000);
+            window.addEventListener('beforeunload', () => {
+                if (currentUser) {
+                    supabaseClient.from('profiles')
+                        .update({ is_online: false, last_seen: new Date().toISOString() })
+                        .eq('id', currentUser.id).then();
+                }
+            });
+        }
+
+        // ==================== APP INIT & REALTIME ====================
+        async function initApp(user) {
+            currentUser = user;
+            try {
+                currentProfile = await ensureProfile(user);
+            } catch (err) {
+                showModal('تنبيه قاعدة البيانات', 'تأكد من تشغيل كود SQL لإنشاء الجداول في Supabase أولاً.', 'fa-database');
+                return;
+            }
+
+            // Populate UI
+            document.getElementById('header-my-id').textContent = currentProfile.short_id;
+            document.getElementById('friends-my-id').textContent = currentProfile.short_id;
+            document.getElementById('settings-id').textContent = currentProfile.short_id;
+            document.getElementById('settings-name').textContent = currentProfile.full_name;
+            document.getElementById('settings-email').textContent = currentProfile.email;
+            document.getElementById('settings-avatar').textContent = (currentProfile.full_name || 'م')[0];
+            document.getElementById('header-subtitle').textContent = `مرحباً، ${currentProfile.full_name}`;
+
+            showScreen('app-screen');
+            startPresence();
+            subscribeRealtime();
+            await loadFriendsAndRequests();
+        }
+
+        function subscribeRealtime() {
+            if (messageSubscription) supabaseClient.removeChannel(messageSubscription);
+            messageSubscription = supabaseClient.channel('mtr-realtime')
+                .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (payload) => {
+                    const msg = payload.new;
+                    const involvesMe = msg.sender_id === currentUser.id || msg.receiver_id === currentUser.id;
+                    if (!involvesMe) return;
+
+                    if (activeChat && activeChat.type === 'friend' &&
+                        (msg.sender_id === activeChat.friend.id || msg.receiver_id === activeChat.friend.id)) {
+                        appendMessageBubble(msg.content, msg.sender_id === currentUser.id, msg.created_at);
+                        if (msg.sender_id !== currentUser.id) playMsgSound();
+                    } else if (msg.receiver_id === currentUser.id) {
+                        playMsgSound();
+                        showToast('لديك رسالة جديدة!', 'fa-comment');
+                    }
+                    loadFriendsAndRequests();
+                })
+                .on('postgres_changes', { event: '*', schema: 'public', table: 'friendships' }, () => {
+                    loadFriendsAndRequests();
+                })
+                .subscribe();
+        }
+
+        // ==================== FRIENDS & SEARCH ====================
+        async function searchFriendById() {
+            const idVal = document.getElementById('search-id-input').value.trim();
+            const resDiv = document.getElementById('search-result');
+            if (idVal.length !== 5) {
+                showToast('أدخل رقم ID مكون من 5 أرقام', 'fa-exclamation-circle');
+                return;
+            }
+            if (idVal === currentProfile.short_id) {
+                showToast('هذا هو رقم الـ ID الخاص بك!', 'fa-info-circle');
+                return;
+            }
+
+            resDiv.classList.remove('hidden');
+            resDiv.innerHTML = '<p class="text-xs text-center text-gray-400 py-2"><i class="fas fa-spinner fa-spin"></i> جاري البحث...</p>';
+
+            const { data, error } = await supabaseClient.from('profiles').select('*').eq('short_id', idVal).maybeSingle();
+            if (error || !data) {
+                resDiv.innerHTML = '<p class="text-xs text-center text-red-500 py-2 font-bold">لم يتم العثور على مستخدم بهذا الـ ID</p>';
+                return;
+            }
+
+            resDiv.innerHTML = `
+                <div class="flex items-center justify-between p-3 rounded-xl bg-gray-50 dark:bg-wa-darkPanel border border-gray-200 dark:border-gray-700">
+                    <div class="flex items-center gap-3">
+                        <div class="w-10 h-10 rounded-full bg-wa-teal/15 text-wa-teal font-extrabold flex items-center justify-center">${escapeHtml((data.full_name || 'م')[0])}</div>
+                        <div>
+                            <h4 class="font-bold text-sm">${escapeHtml(data.full_name)}</h4>
+                            <p class="text-[11px] text-gray-500">ID: ${data.short_id}</p>
+                        </div>
+                    </div>
+                    <button onclick="sendFriendRequest('${data.id}')" class="px-4 py-1.5 rounded-xl bg-wa-green text-white text-xs font-bold shadow hover:bg-green-600 transition">إضافة</button>
+                </div>
+            `;
+        }
+
+        async function sendFriendRequest(friendId) {
+            const { data: existing } = await supabaseClient.from('friendships')
+                .select('*')
+                .or(`and(sender_id.eq.${currentUser.id},receiver_id.eq.${friendId}),and(sender_id.eq.${friendId},receiver_id.eq.${currentUser.id})`)
+                .maybeSingle();
+
+            if (existing) {
+                showToast(existing.status === 'accepted' ? 'أنتما أصدقاء بالفعل' : 'طلب الصداقة مرسل مسبقاً');
+                return;
+            }
+
+            const { error } = await supabaseClient.from('friendships').insert({
+                sender_id: currentUser.id,
+                receiver_id: friendId,
+                status: 'pending'
+            });
+            if (error) {
+                showToast('حدث خطأ في إرسال الطلب', 'fa-times-circle');
+            } else {
+                showToast('تم إرسال طلب الصداقة بنجاح!', 'fa-check-circle');
+                document.getElementById('search-result').classList.add('hidden');
+                document.getElementById('search-id-input').value = '';
+            }
+        }
+
+        async function acceptFriendRequest(friendshipId) {
+            await supabaseClient.from('friendships').update({ status: 'accepted' }).eq('id', friendshipId);
+            showToast('تم قبول طلب الصداقة!', 'fa-check-circle');
+            loadFriendsAndRequests();
+        }
+
+        async function loadFriendsAndRequests() {
+            if (!currentUser) return;
+            const { data: rows } = await supabaseClient.from('friendships')
+                .select('*')
+                .or(`sender_id.eq.${currentUser.id},receiver_id.eq.${currentUser.id}`);
+
+            const friendships = rows || [];
+            const incoming = friendships.filter(f => f.receiver_id === currentUser.id && f.status === 'pending');
+            const accepted = friendships.filter(f => f.status === 'accepted');
+
+            // Update Badges
+            const badge = document.getElementById('requests-badge');
+            const dot = document.getElementById('nav-req-dot');
+            badge.textContent = incoming.length;
+            badge.classList.toggle('hidden', incoming.length === 0);
+            dot.classList.toggle('hidden', incoming.length === 0);
+
+            // Render Incoming Requests
+            const reqList = document.getElementById('requests-list');
+            if (incoming.length === 0) {
+                reqList.innerHTML = '<p class="text-xs text-gray-400 text-center py-4 bg-gray-50 dark:bg-wa-darkHeader/50 rounded-xl">لا توجد طلبات صداقة حالياً</p>';
+            } else {
+                const senderIds = incoming.map(i => i.sender_id);
+                const { data: profiles } = await supabaseClient.from('profiles').select('*').in('id', senderIds);
+                reqList.innerHTML = incoming.map(req => {
+                    const p = (profiles || []).find(u => u.id === req.sender_id) || { full_name: 'مستخدم', short_id: '-----' };
+                    return `
+                        <div class="flex items-center justify-between p-3 bg-white dark:bg-wa-darkHeader rounded-xl border border-gray-100 dark:border-gray-800 shadow-sm">
+                            <div class="flex items-center gap-3">
+                                <div class="w-10 h-10 rounded-full bg-amber-100 text-amber-600 font-bold flex items-center justify-center">${escapeHtml(p.full_name[0])}</div>
+                                <div>
+                                    <h4 class="font-bold text-sm">${escapeHtml(p.full_name)}</h4>
+                                    <p class="text-[11px] text-gray-500">ID: ${p.short_id}</p>
+                                </div>
+                            </div>
+                            <button onclick="acceptFriendRequest('${req.id}')" class="px-4 py-1.5 rounded-xl bg-wa-teal text-white text-xs font-bold shadow">قبول</button>
+                        </div>
+                    `;
+                }).join('');
+            }
+
+            // Render Friends & Chats List
+            const friendIds = accepted.map(f => f.sender_id === currentUser.id ? f.receiver_id : f.sender_id);
+            const chatsList = document.getElementById('chats-list');
+            const friendsList = document.getElementById('friends-list');
+            const emptyState = document.getElementById('chats-empty');
+
+            if (friendIds.length === 0) {
+                chatsList.innerHTML = '';
+                friendsList.innerHTML = '<p class="text-xs text-gray-400 text-center py-4">لا يوجد أصدقاء بعد</p>';
+                emptyState.classList.remove('hidden');
+                return;
+            }
+            emptyState.classList.add('hidden');
+
+            const { data: friendProfiles } = await supabaseClient.from('profiles').select('*').in('id', friendIds);
+            const profilesArr = friendProfiles || [];
+
+            chatsList.innerHTML = profilesArr.map(p => {
+                const statusText = formatLastSeen(p.last_seen, p.is_online && (Date.now() - new Date(p.last_seen).getTime() < 90000));
+                const isNowOnline = statusText === 'متصل الآن';
+                return `
+                    <div onclick='openFriendChat(${JSON.stringify(p).replace(/'/g, "&#39;")})' class="flex items-center gap-3.5 px-4 py-3.5 hover:bg-gray-50 dark:hover:bg-white/5 cursor-pointer transition">
+                        <div class="relative shrink-0">
+                            <div class="w-12 h-12 rounded-full bg-wa-teal/15 text-wa-teal font-extrabold flex items-center justify-center text-lg">${escapeHtml(p.full_name[0])}</div>
+                            <span class="absolute bottom-0 left-0 w-3.5 h-3.5 rounded-full border-2 border-white dark:border-wa-darkPanel ${isNowOnline ? 'bg-wa-green' : 'bg-gray-400'}"></span>
+                        </div>
+                        <div class="flex-1 min-w-0">
+                            <div class="flex items-center justify-between">
+                                <h3 class="font-bold text-sm truncate">${escapeHtml(p.full_name)}</h3>
+                                <span class="text-[10px] text-gray-400">${p.short_id}</span>
+                            </div>
+                            <p class="text-xs ${isNowOnline ? 'text-wa-green font-semibold' : 'text-gray-500 dark:text-gray-400'} truncate mt-0.5">${statusText}</p>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            friendsList.innerHTML = profilesArr.map(p => `
+                <div onclick='openFriendChat(${JSON.stringify(p).replace(/'/g, "&#39;")})' class="flex items-center justify-between p-3 bg-white dark:bg-wa-darkHeader rounded-xl border border-gray-100 dark:border-gray-800 cursor-pointer hover:bg-gray-50 dark:hover:bg-white/5">
+                    <div class="flex items-center gap-3">
+                        <div class="w-10 h-10 rounded-full bg-wa-teal/15 text-wa-teal font-bold flex items-center justify-center">${escapeHtml(p.full_name[0])}</div>
+                        <div>
+                            <h4 class="font-bold text-sm">${escapeHtml(p.full_name)}</h4>
+                            <p class="text-[11px] text-gray-500">ID: ${p.short_id}</p>
+                        </div>
+                    </div>
+                    <i class="fas fa-comment-dots text-wa-teal"></i>
+                </div>
+            `).join('');
+        }
+
+        // ==================== CHAT ROOM (FRIEND & MTR AI) ====================
+        async function openFriendChat(friend) {
+            activeChat = { type: 'friend', friend };
+            document.getElementById('chat-room-name').textContent = friend.full_name;
+            const isNowOnline = friend.is_online && (Date.now() - new Date(friend.last_seen).getTime() < 90000);
+            document.getElementById('chat-room-status').textContent = formatLastSeen(friend.last_seen, isNowOnline);
+            document.getElementById('chat-room-avatar').innerHTML = escapeHtml(friend.full_name[0]);
+            document.getElementById('clear-ai-btn').classList.add('hidden');
+            document.getElementById('messages-container').innerHTML = '';
+            document.getElementById('chat-room-screen').classList.remove('hidden-screen');
+
+            // Load Messages
+            const { data } = await supabaseClient.from('messages')
+                .select('*')
+                .or(`and(sender_id.eq.${currentUser.id},receiver_id.eq.${friend.id}),and(sender_id.eq.${friend.id},receiver_id.eq.${currentUser.id})`)
+                .order('created_at', { ascending: true });
+
+            (data || []).forEach(m => appendMessageBubble(m.content, m.sender_id === currentUser.id, m.created_at));
+        }
+
+        function openAiChat() {
+            activeChat = { type: 'ai' };
+            document.getElementById('chat-room-name').textContent = 'MTR AI';
+            document.getElementById('chat-room-status').textContent = 'ذكاء اصطناعي فائق السرعة';
+            document.getElementById('chat-room-avatar').innerHTML = '<i class="fas fa-robot text-lg text-wa-green"></i>';
+            document.getElementById('clear-ai-btn').classList.remove('hidden');
+            const container = document.getElementById('messages-container');
+            container.innerHTML = '';
+
+            if (aiHistory.length === 0) {
+                appendMessageBubble('أهلاً بك! أنا MTR AI، مساعدك الذكي داخل التطبيق. كيف يمكنني مساعدتك اليوم؟', false, new Date().toISOString());
+            } else {
+                aiHistory.forEach(m => appendMessageBubble(m.text, m.role === 'user', m.time));
+            }
+            document.getElementById('chat-room-screen').classList.remove('hidden-screen');
+        }
+
+        function closeChatRoom() {
+            activeChat = null;
+            document.getElementById('chat-room-screen').classList.add('hidden-screen');
+        }
+
+        function clearAiHistory() {
+            aiHistory = [];
+            localStorage.removeItem('mtr_ai_history');
+            openAiChat();
+            showToast('تم مسح محادثة MTR AI');
+        }
+
+        function appendMessageBubble(text, isOut, timeIso) {
+            const container = document.getElementById('messages-container');
+            const wrap = document.createElement('div');
+            wrap.className = `flex ${isOut ? 'justify-start' : 'justify-end'}`;
+            const bubbleClass = isOut
+                ? 'bg-wa-bubbleOutLight dark:bg-wa-bubbleOutDark text-gray-900 dark:text-white rounded-2xl rounded-tr-sm'
+                : 'bg-white dark:bg-wa-bubbleInDark text-gray-900 dark:text-white rounded-2xl rounded-tl-sm';
+
+            wrap.innerHTML = `
+                <div class="${bubbleClass} max-w-[82%] px-3.5 py-2 shadow-sm">
+                    <p class="text-sm whitespace-pre-wrap leading-relaxed">${escapeHtml(text)}</p>
+                    <div class="flex items-center justify-end gap-1 mt-1">
+                        <span class="text-[10px] text-gray-500 dark:text-gray-300">${formatTime(timeIso || new Date().toISOString())}</span>
+                        ${isOut ? '<i class="fas fa-check-double text-[10px] text-blue-500"></i>' : ''}
+                    </div>
+                </div>
+            `;
+            container.appendChild(wrap);
+            container.scrollTop = container.scrollHeight;
+        }
+
+        async function handleSendMessage(e) {
+            e.preventDefault();
+            const input = document.getElementById('message-input');
+            const text = input.value.trim();
+            if (!text || !activeChat) return;
+            input.value = '';
+
+            if (activeChat.type === 'friend') {
+                const { error } = await supabaseClient.from('messages').insert({
+                    sender_id: currentUser.id,
+                    receiver_id: activeChat.friend.id,
+                    content: text
+                });
+                if (error) showToast('فشل إرسال الرسالة', 'fa-times-circle');
+            } else if (activeChat.type === 'ai') {
+                const now = new Date().toISOString();
+                appendMessageBubble(text, true, now);
+                aiHistory.push({ role: 'user', text, time: now });
+                localStorage.setItem('mtr_ai_history', JSON.stringify(aiHistory));
+
+                document.getElementById('typing-indicator').classList.remove('hidden');
+                try {
+                    const url = `https://generativelanguage.googleapis.com/v1beta/models/${CONFIG.GEMINI_MODEL}:generateContent?key=${CONFIG.GEMINI_API_KEY}`;
+                    const res = await fetch(url, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            systemInstruction: { parts: [{ text: "أنت MTR AI، مساعد ذكي وسريع وودود مدمج داخل تطبيق MTR Chat. أجب باللغة العربية بأسلوب مختصر وواضح ومفيد." }] },
+                            contents: aiHistory.slice(-12).map(m => ({
+                                role: m.role === 'user' ? 'user' : 'model',
+                                parts: [{ text: m.text }]
+                            }))
+                        })
+                    });
+                    const data = await res.json();
+                    const reply = data?.candidates?.[0]?.content?.parts?.[0]?.text || 'عذراً، لم أتمكن من الرد حالياً. تأكد من مفتاح Gemini API.';
+                    const replyTime = new Date().toISOString();
+                    appendMessageBubble(reply, false, replyTime);
+                    aiHistory.push({ role: 'model', text: reply, time: replyTime });
+                    localStorage.setItem('mtr_ai_history', JSON.stringify(aiHistory));
+                    playMsgSound();
+                } catch (err) {
+                    appendMessageBubble('حدث خطأ أثناء الاتصال بـ MTR AI. تأكد من اتصالك بالإنترنت.', false, new Date().toISOString());
+                } finally {
+                    document.getElementById('typing-indicator').classList.add('hidden');
+                }
+            }
+        }
+
+        // ==================== NAVIGATION ====================
+        function showScreen(id) {
+            ['splash-screen', 'auth-screen', 'app-screen'].forEach(s => {
+                document.getElementById(s).classList.toggle('hidden-screen', s !== id);
+            });
+        }
+
+        function switchTab(tab) {
+            ['chats', 'friends', 'settings'].forEach(t => {
+                document.getElementById(`view-${t}`).classList.toggle('hidden', t !== tab);
+                const nav = document.getElementById(`nav-${t}`);
+                if (nav) {
+                    nav.className = t === tab
+                        ? 'flex-1 flex flex-col items-center gap-1 py-1 text-wa-teal font-bold transition relative'
+                        : 'flex-1 flex flex-col items-center gap-1 py-1 text-gray-500 dark:text-gray-400 font-semibold transition relative';
+                    nav.querySelector('.nav-pill').classList.toggle('bg-wa-teal/15', t === tab);
+                }
+            });
+            const titles = { chats: 'MTR Chat', friends: 'الأصدقاء', settings: 'الإعدادات' };
+            document.getElementById('header-title').textContent = titles[tab];
+            if (tab === 'friends' || tab === 'chats') loadFriendsAndRequests();
+        }
+
+        // ==================== BOOTSTRAP ====================
+        window.onload = async () => {
+            applyTheme();
+            document.getElementById('sound-status-label').textContent = soundEnabled ? 'مفعّل' : 'مكتوم';
+            try {
+                const { data: { session } } = await supabaseClient.auth.getSession();
+                if (session?.user) {
+                    await initApp(session.user);
+                } else {
+                    showScreen('auth-screen');
+                }
+            } catch (e) {
+                showScreen('auth-screen');
+            }
+        };
+    </script>
+</body>
+</html>
